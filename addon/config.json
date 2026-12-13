@@ -1,6 +1,6 @@
 {
   "name": "Amazon Parent Dashboard Auth",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "slug": "amazonparent_auth",
   "description": "Authentication service for Amazon Parent Dashboard integration",
   "arch": [

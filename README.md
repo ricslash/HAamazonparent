@@ -77,6 +77,8 @@ This starts two containers:
 
 The HA container waits for the auth sidecar health check to pass before starting.
 
+> **Upgrading from add-on 0.2.0:** port 5903 is no longer published, so desktop VNC clients can no longer connect. Use the browser noVNC link on port 6080 instead.
+
 ### Step 3: Initial authentication
 
 1. Open `http://localhost:8100` in your browser
@@ -187,6 +189,7 @@ You can also monitor the re-authentication panel in the Web UI at `http://localh
 | `REAUTH_INTERVAL` | `72000` | Base re-authentication interval in seconds (~20h), randomized ±1h |
 | `HEALTH_CHECK_INTERVAL` | `14400` | Health check interval in seconds (4h) |
 | `REAUTH_MAX_RETRIES` | `3` | Max retry attempts on reauth failure |
+| `NOVNC_URL` | *(empty)* | Optional noVNC link for the Web UI when a reverse proxy serves noVNC under a path (e.g. `/vnc/`). Empty links to port 6080 on the same host |
 
 ### Add-on Configuration Options (Supervisor)
 

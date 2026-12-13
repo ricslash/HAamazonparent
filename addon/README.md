@@ -33,6 +33,8 @@ Provides browser-based authentication for Amazon Parent Dashboard integration.
 - **8100**: Web UI and API
 - **6080**: noVNC web client (proxies to localhost-only VNC on `127.0.0.1:5903`, password: `amazonparent`)
 
+**Upgrading from 0.2.0:** port 5903 is no longer published. If you used a desktop VNC client, open the browser noVNC link on port 6080 instead.
+
 ## Support
 
 Report issues at: https://github.com/ricslash/HAamazonparent/issues
