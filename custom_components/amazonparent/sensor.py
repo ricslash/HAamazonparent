@@ -316,6 +316,10 @@ class ChildTimeRemainingSensor(AmazonParentSensorBase):
         day_schedule = schedule.get_day_schedule(today)
         if not day_schedule or not day_schedule.time_limits.content_time_limits_enabled:
             return None
+        # With only per-category limits there is no single daily budget to
+        # subtract all of today's usage from, so report unknown.
+        if not day_schedule.time_limits.has_overall_limit:
+            return None
 
         limit_minutes = day_schedule.time_limits.total_minutes
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 import aiohttp
@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .bonus import BonusState
 from .client.api import AmazonParentAPIClient
 from .const import DEFAULT_UPDATE_INTERVAL, DOMAIN, LOGGER_NAME
 from .exceptions import AmazonParentException, SessionExpiredError
@@ -57,10 +58,16 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
         self.devices: list[Device] = []
         self.child_schedules: dict[str, ChildSchedule] = {}
         self.child_activities: dict[str, ChildActivityData] = {}
-        self.child_bonus_allotted: dict[str, int] = {}
-        self.child_bonus_given_today: dict[str, int] = {}
-        self.child_bonus_expires_at: dict[str, datetime | None] = {}
-        self._bonus_tracking_date: str | None = None
+        # Bonus bookkeeping lives in bonus.BonusState; the child_bonus_* dicts
+        # are the same objects, kept as attributes for the sensors.
+        self.bonus = BonusState()
+        self.child_bonus_allotted = self.bonus.allotted
+        self.child_bonus_given_today = self.bonus.given_today
+        self.child_bonus_expires_at = self.bonus.expires_at
+        # Serializes bonus writes with the poll's read + reconcile, so a poll
+        # landing during set-bonus-time can't count the same grant twice.
+        self._bonus_lock = asyncio.Lock()
+        self._bonus_poll_cycle = 0
         self._saved_time_limits: dict[str, dict[str, dict]] = {}  # child_id -> day_name -> limits
         self._last_weekly_log_date: str | None = None
 
@@ -171,12 +178,9 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
             pass
 
         # Roll over daily bonus tracking counters at local midnight.
-        today_str = now.strftime("%Y-%m-%d")
-        if self._bonus_tracking_date is not None and self._bonus_tracking_date != today_str:
-            self.child_bonus_given_today.clear()
-            self.child_bonus_expires_at.clear()
-            self.child_bonus_allotted.clear()
-        self._bonus_tracking_date = today_str
+        self.bonus.roll_over(now.strftime("%Y-%m-%d"))
+        bonus_cycle = self._bonus_poll_cycle
+        self._bonus_poll_cycle += 1
 
         for child in children:
             try:
@@ -191,10 +195,15 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
                     f"Failed to get schedule for child {child.display_name}: {err}"
                 )
 
-            # Fetch current allotted bonus minutes for today
+            # Fetch current allotted bonus minutes for today (every cycle while a
+            # bonus is active, otherwise every BONUS_POLL_EVERY_N_CYCLES cycles)
             try:
-                allotted = await self.api_client.async_get_bonus_time(child.directed_id)
-                self._reconcile_bonus_state(child.directed_id, allotted, now)
+                if self.bonus.should_poll(child.directed_id, bonus_cycle, now):
+                    async with self._bonus_lock:
+                        allotted = await self.api_client.async_get_bonus_time(
+                            child.directed_id
+                        )
+                        self.bonus.reconcile(child.directed_id, allotted, dt_util.now())
             except SessionExpiredError:
                 raise
             except Exception as err:
@@ -386,42 +395,9 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
         """Get activity data for a specific child."""
         return self.child_activities.get(child_id)
 
-    def _reconcile_bonus_state(
-        self, child_id: str, allotted: int, now: datetime
-    ) -> None:
-        """Keep today's bonus counters and expiration synced with Amazon's value."""
-        prev_allotted = self.child_bonus_allotted.get(child_id)
-        self.child_bonus_allotted[child_id] = allotted
-        cur_exp = self.child_bonus_expires_at.get(child_id)
-
-        if allotted <= 0:
-            if cur_exp is not None and cur_exp > now:
-                unused = round((cur_exp - now).total_seconds() / 60)
-                have = self.child_bonus_given_today.get(child_id, 0)
-                self.child_bonus_given_today[child_id] = max(0, have - unused)
-            if cur_exp is not None:
-                self.child_bonus_expires_at[child_id] = None
-            return
-
-        if prev_allotted is not None and allotted > prev_allotted:
-            delta = allotted - prev_allotted
-            self.child_bonus_given_today[child_id] = (
-                self.child_bonus_given_today.get(child_id, 0) + delta
-            )
-            base = cur_exp if (cur_exp is not None and cur_exp > now) else now
-            self.child_bonus_expires_at[child_id] = base + timedelta(minutes=delta)
-        elif self.child_bonus_given_today.get(child_id, 0) == 0:
-            self.child_bonus_given_today[child_id] = allotted
-
     def get_bonus_remaining_minutes(self, child_id: str) -> float:
         """Return remaining minutes on the current active bonus window."""
-        exp = self.child_bonus_expires_at.get(child_id)
-        if exp is None:
-            return 0.0
-        now = dt_util.now()
-        if exp <= now:
-            return 0.0
-        return round(max(0.0, (exp - now).total_seconds() / 60), 1)
+        return self.bonus.remaining_minutes(child_id, dt_util.now())
 
     def resolve_child_id(self, child_id_or_name: str) -> str:
         """Resolve a child directedId or first name (case-insensitive) to directedId."""
@@ -569,43 +545,24 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
             return
 
         child_id = self.resolve_child_id(child_id_or_name)
-        timezone_str = self.hass.config.time_zone or "America/Denver"
-        await self._call_with_reauth(
-            lambda: self.api_client.async_add_bonus_time(
-                child_id, minutes_int, timezone_str
+        timezone_str = self.hass.config.time_zone or "UTC"
+        async with self._bonus_lock:
+            await self._call_with_reauth(
+                lambda: self.api_client.async_add_bonus_time(
+                    child_id, minutes_int, timezone_str
+                )
             )
-        )
-
-        now = dt_util.now()
-        if self._bonus_tracking_date is None:
-            self._bonus_tracking_date = now.strftime("%Y-%m-%d")
-        cur_exp = self.child_bonus_expires_at.get(child_id)
-        base = cur_exp if (cur_exp is not None and cur_exp > now) else now
-        self.child_bonus_expires_at[child_id] = base + timedelta(minutes=minutes_int)
-        self.child_bonus_given_today[child_id] = (
-            self.child_bonus_given_today.get(child_id, 0) + minutes_int
-        )
-        # Update expected Amazon allotted count before refresh so poll doesn't double-count.
-        self.child_bonus_allotted[child_id] = (
-            self.child_bonus_allotted.get(child_id, 0) + minutes_int
-        )
+            self.bonus.record_grant(child_id, minutes_int, dt_util.now())
         await self.async_refresh()
 
     async def async_clear_bonus_time(self, child_id_or_name: str) -> None:
         """Clear today's allotted bonus time and remove the active bonus window."""
         child_id = self.resolve_child_id(child_id_or_name)
-        await self._call_with_reauth(
-            lambda: self.api_client.async_delete_bonus_time(child_id)
-        )
-
-        now = dt_util.now()
-        cur_exp = self.child_bonus_expires_at.get(child_id)
-        if cur_exp is not None and cur_exp > now:
-            unused = round((cur_exp - now).total_seconds() / 60)
-            have = self.child_bonus_given_today.get(child_id, 0)
-            self.child_bonus_given_today[child_id] = max(0, have - unused)
-        self.child_bonus_expires_at[child_id] = None
-        self.child_bonus_allotted[child_id] = 0
+        async with self._bonus_lock:
+            await self._call_with_reauth(
+                lambda: self.api_client.async_delete_bonus_time(child_id)
+            )
+            self.bonus.record_clear(child_id, dt_util.now())
         await self.async_refresh()
 
     async def async_cleanup(self) -> None:

@@ -404,11 +404,13 @@ HAamazonparent/
 │   │   └── storage/
 │   │       └── file_storage.py        # Encrypted cookie storage
 │   └── rootfs/                        # Container filesystem (s6-overlay)
+├── tests/                             # Unit tests: python -m unittest discover -s tests
 └── custom_components/amazonparent/    # Home Assistant Integration
     ├── __init__.py                    # Integration setup
     ├── manifest.json
     ├── config_flow.py
     ├── coordinator.py                 # Data coordinator with auth retry
+    ├── bonus.py                       # Bonus-time bookkeeping (no HA imports)
     ├── const.py
     ├── models.py
     ├── exceptions.py                  # Exception hierarchy

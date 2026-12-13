@@ -84,9 +84,11 @@ For each child in your Amazon household (under device `{Child}'s Account`), the 
 - `sensor.{child}_s_account_device_count` - Number of devices
 - `sensor.{child}_s_account_screen_time_today` - Screen time used today
 - `sensor.{child}_s_account_screen_time_this_week` - Screen time used this week
-- `sensor.{child}_s_account_screen_time_remaining` - Daily screen time remaining
+- `sensor.{child}_s_account_screen_time_remaining` - Daily screen time remaining (unknown on days with only per-category limits and no overall limit)
 - `sensor.{child}_s_account_bonus_time` - Bonus minutes granted today (reset at local midnight; adjusted on early clear)
-- `sensor.{child}_s_account_bonus_time_remaining` - Remaining minutes on active bonus window
+- `sensor.{child}_s_account_bonus_time_remaining` - Estimated remaining minutes on the active bonus window
+
+**Bonus time is estimated locally.** Amazon only reports how many bonus minutes were allotted today, not when they run out, so `Bonus Time Remaining` is computed as grant time + minutes and only picks up changes made in the Amazon app when the integration polls `get-bonus-time` (every update while a bonus is active, otherwise every 10 updates, about 10 minutes).
 
 ### Switches
 - `switch.{child}_s_account_pause_limits` - Pause/resume time limits
