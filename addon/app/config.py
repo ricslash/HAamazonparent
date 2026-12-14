@@ -21,6 +21,10 @@ class Config(BaseModel):
     amazon_email: str = ""
     amazon_password: str = ""
 
+    # Optional noVNC URL override for reverse-proxy setups (e.g. "/vnc/").
+    # Empty means the Web UI links to port 6080 on the same host.
+    novnc_url: str = ""
+
     # Paths
     share_dir: str = "/share/amazonparent"
     cookie_file: str = "cookies.enc"
@@ -42,4 +46,5 @@ def get_config() -> Config:
         reauth_max_retries=int(os.getenv("REAUTH_MAX_RETRIES", "3")),
         amazon_email=os.getenv("AMAZON_EMAIL", ""),
         amazon_password=os.getenv("AMAZON_PASSWORD", ""),
+        novnc_url=os.getenv("NOVNC_URL", ""),
     )

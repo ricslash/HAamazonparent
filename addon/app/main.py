@@ -1,4 +1,5 @@
 """Main FastAPI application for Amazon Parent Dashboard Auth."""
+import json
 import logging
 import sys
 from pathlib import Path
@@ -93,6 +94,7 @@ async def index():
     credentials_configured = bool(config.amazon_email and config.amazon_password)
     reauth_interval_hours = round(config.reauth_interval / 3600, 1)
     health_check_hours = round(config.health_check_interval / 3600, 1)
+    novnc_url_json = json.dumps(config.novnc_url).replace("<", "\\u003c")
 
     html_content = f"""
 <!DOCTYPE html>
@@ -403,7 +405,7 @@ async def index():
             <ol>
                 <li>Click "Start Authentication (VNC)" for initial login</li>
                 <li>A browser window will open with Amazon login page</li>
-                <li>Connect via VNC (port 5903) to see the browser</li>
+                <li>Open <a id="novnc-link" href="#" target="_blank">noVNC</a> to see the browser (VNC password: <code>amazonparent</code>)</li>
                 <li>Sign in with your Amazon account</li>
                 <li>Complete two-factor authentication if prompted</li>
                 <li>Wait for the success message</li>
@@ -419,6 +421,15 @@ async def index():
     </div>
 
     <script>
+        const novncLink = document.getElementById('novnc-link');
+        if (novncLink) {{
+            // NOVNC_URL overrides the link for reverse-proxy setups; by default
+            // noVNC is on port 6080 of the same host, whatever port the UI uses.
+            const novncOverride = {novnc_url_json};
+            novncLink.href = novncOverride
+                || `${{window.location.protocol}}//${{window.location.hostname}}:6080/vnc.html?autoconnect=true&resize=scale`;
+        }}
+
         let sessionId = null;
         let statusCheckInterval = null;
 
@@ -443,7 +454,7 @@ async def index():
                 const data = await response.json();
                 sessionId = data.session_id;
 
-                showStatus("Browser window opened. Please sign in via VNC (port 5903)...", "info");
+                showStatus("Browser window opened. Please open noVNC to sign in...", "info");
                 button.innerHTML = '<div class="loader"></div><span>Waiting for login...</span>';
 
                 statusCheckInterval = setInterval(checkAuthStatus, 2000);
