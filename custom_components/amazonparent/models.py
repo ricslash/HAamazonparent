@@ -62,9 +62,24 @@ class TimeLimits:
     content_time_limits: dict[str, int]  # e.g., {"ALL": 90}
 
     @property
+    def has_overall_limit(self) -> bool:
+        """Return True if an overall 'ALL' cap is set (not per-category only)."""
+        return self.content_time_limits.get("ALL") is not None
+
+    @property
     def total_minutes(self) -> int:
-        """Return total daily limit in minutes."""
-        return self.content_time_limits.get("ALL", 0)
+        """Return total daily limit in minutes.
+
+        When an overall 'ALL' cap is set (e.g. weekends), return it; otherwise
+        return the highest per-category limit (e.g. weekday category_VIDEO /
+        category_APP = 120m; bonus time adds to each enabled category limit).
+        """
+        if self.has_overall_limit:
+            return self.content_time_limits["ALL"]
+        return max(
+            (v for v in self.content_time_limits.values() if v is not None),
+            default=0,
+        )
 
 
 @dataclass

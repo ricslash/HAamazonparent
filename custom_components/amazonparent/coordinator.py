@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .bonus import BonusState
 from .client.api import AmazonParentAPIClient
 from .const import DEFAULT_UPDATE_INTERVAL, DOMAIN, LOGGER_NAME
 from .exceptions import AmazonParentException, SessionExpiredError
@@ -57,6 +58,16 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
         self.devices: list[Device] = []
         self.child_schedules: dict[str, ChildSchedule] = {}
         self.child_activities: dict[str, ChildActivityData] = {}
+        # Bonus bookkeeping lives in bonus.BonusState; the child_bonus_* dicts
+        # are the same objects, kept as attributes for the sensors.
+        self.bonus = BonusState()
+        self.child_bonus_allotted = self.bonus.allotted
+        self.child_bonus_given_today = self.bonus.given_today
+        self.child_bonus_expires_at = self.bonus.expires_at
+        # Serializes bonus writes with the poll's read + reconcile, so a poll
+        # landing during set-bonus-time can't count the same grant twice.
+        self._bonus_lock = asyncio.Lock()
+        self._bonus_poll_cycle = 0
         self._saved_time_limits: dict[str, dict[str, dict]] = {}  # child_id -> day_name -> limits
         self._last_weekly_log_date: str | None = None
 
@@ -166,6 +177,11 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
         except Exception:
             pass
 
+        # Roll over daily bonus tracking counters at local midnight.
+        self.bonus.roll_over(now.strftime("%Y-%m-%d"))
+        bonus_cycle = self._bonus_poll_cycle
+        self._bonus_poll_cycle += 1
+
         for child in children:
             try:
                 schedule = await self.api_client.async_get_time_limits(
@@ -177,6 +193,22 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
             except Exception as err:
                 _LOGGER.warning(
                     f"Failed to get schedule for child {child.display_name}: {err}"
+                )
+
+            # Fetch current allotted bonus minutes for today (every cycle while a
+            # bonus is active, otherwise every BONUS_POLL_EVERY_N_CYCLES cycles)
+            try:
+                if self.bonus.should_poll(child.directed_id, bonus_cycle, now):
+                    async with self._bonus_lock:
+                        allotted = await self.api_client.async_get_bonus_time(
+                            child.directed_id
+                        )
+                        self.bonus.reconcile(child.directed_id, allotted, dt_util.now())
+            except SessionExpiredError:
+                raise
+            except Exception as err:
+                _LOGGER.warning(
+                    f"Failed to get bonus time for child {child.display_name}: {err}"
                 )
 
             # Fetch activity data (last 7 days)
@@ -363,6 +395,23 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
         """Get activity data for a specific child."""
         return self.child_activities.get(child_id)
 
+    def get_bonus_remaining_minutes(self, child_id: str) -> float:
+        """Return remaining minutes on the current active bonus window."""
+        return self.bonus.remaining_minutes(child_id, dt_util.now())
+
+    def resolve_child_id(self, child_id_or_name: str) -> str:
+        """Resolve a child directedId or first name (case-insensitive) to directedId."""
+        target = child_id_or_name.strip()
+        target_lower = target.lower()
+        for member in self.household_members:
+            if not member.is_child:
+                continue
+            if member.directed_id == target:
+                return member.directed_id
+            if (member.first_name or "").strip().lower() == target_lower:
+                return member.directed_id
+        raise ValueError(f"Unknown Amazon Parent child '{child_id_or_name}'")
+
     def _log_weekly_summary(self, children: list[HouseholdMember]) -> None:
         """Log weekly activity summary once per day."""
         today_str = dt_util.now().strftime("%Y-%m-%d")
@@ -477,6 +526,43 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
             await self._async_refresh_auth()
             await self.api_client.async_set_time_limits(child_id, period_configs)
 
+        await self.async_refresh()
+
+    async def _call_with_reauth(self, coro_factory) -> None:
+        """Execute an API write call, refreshing cookies once if the session expired."""
+        try:
+            await coro_factory()
+        except SessionExpiredError:
+            _LOGGER.warning("Session expired during API call, refreshing and retrying")
+            await self._async_refresh_auth()
+            await coro_factory()
+
+    async def async_add_bonus_time(self, child_id_or_name: str, minutes: int) -> None:
+        """Grant additive bonus minutes (or clear if <= 0), preserving baseline schedule."""
+        minutes_int = int(minutes)
+        if minutes_int <= 0:
+            await self.async_clear_bonus_time(child_id_or_name)
+            return
+
+        child_id = self.resolve_child_id(child_id_or_name)
+        timezone_str = self.hass.config.time_zone or "UTC"
+        async with self._bonus_lock:
+            await self._call_with_reauth(
+                lambda: self.api_client.async_add_bonus_time(
+                    child_id, minutes_int, timezone_str
+                )
+            )
+            self.bonus.record_grant(child_id, minutes_int, dt_util.now())
+        await self.async_refresh()
+
+    async def async_clear_bonus_time(self, child_id_or_name: str) -> None:
+        """Clear today's allotted bonus time and remove the active bonus window."""
+        child_id = self.resolve_child_id(child_id_or_name)
+        async with self._bonus_lock:
+            await self._call_with_reauth(
+                lambda: self.api_client.async_delete_bonus_time(child_id)
+            )
+            self.bonus.record_clear(child_id, dt_util.now())
         await self.async_refresh()
 
     async def async_cleanup(self) -> None:
