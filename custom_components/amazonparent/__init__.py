@@ -14,12 +14,18 @@ from .auth.addon_client import AddonCookieClient
 from .client.api import AmazonParentAPIClient
 from .const import (
     ATTR_CHILD,
+    ATTR_CURFEW_ENABLED,
+    ATTR_DAYS,
+    ATTR_ENABLED,
+    ATTR_END_TIME,
     ATTR_MINUTES,
+    ATTR_START_TIME,
     CONF_ADDON_URL,
     DOMAIN,
     LOGGER_NAME,
     SERVICE_ADD_BONUS_TIME,
     SERVICE_CLEAR_BONUS_TIME,
+    SERVICE_SET_SCHEDULE,
 )
 from .coordinator import AmazonParentDataUpdateCoordinator
 from .exceptions import AmazonParentException, AuthenticationError
@@ -38,6 +44,18 @@ ADD_BONUS_TIME_SCHEMA = vol.Schema(
 CLEAR_BONUS_TIME_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_CHILD): cv.string,
+    }
+)
+
+SET_SCHEDULE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_CHILD): cv.string,
+        vol.Optional(ATTR_DAYS): vol.All(cv.ensure_list, [cv.string], vol.Length(min=1)),
+        vol.Optional(ATTR_MINUTES): vol.All(vol.Coerce(int), vol.Range(min=0, max=1440)),
+        vol.Optional(ATTR_START_TIME): cv.string,
+        vol.Optional(ATTR_END_TIME): cv.string,
+        vol.Optional(ATTR_CURFEW_ENABLED): cv.boolean,
+        vol.Optional(ATTR_ENABLED): cv.boolean,
     }
 )
 
@@ -69,6 +87,21 @@ def _register_services(hass: HomeAssistant) -> None:
         except ValueError as err:
             raise HomeAssistantError(str(err)) from err
 
+    async def handle_set_schedule(call: ServiceCall) -> None:
+        coordinator = _get_coordinator(hass)
+        try:
+            await coordinator.async_set_schedule(
+                call.data[ATTR_CHILD],
+                days=call.data.get(ATTR_DAYS),
+                minutes=call.data.get(ATTR_MINUTES),
+                start_time=call.data.get(ATTR_START_TIME),
+                end_time=call.data.get(ATTR_END_TIME),
+                curfew_enabled=call.data.get(ATTR_CURFEW_ENABLED),
+                enabled=call.data.get(ATTR_ENABLED),
+            )
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+
     if not hass.services.has_service(DOMAIN, SERVICE_ADD_BONUS_TIME):
         hass.services.async_register(
             DOMAIN,
@@ -82,6 +115,13 @@ def _register_services(hass: HomeAssistant) -> None:
             SERVICE_CLEAR_BONUS_TIME,
             handle_clear_bonus_time,
             schema=CLEAR_BONUS_TIME_SCHEMA,
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_SCHEDULE):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_SCHEDULE,
+            handle_set_schedule,
+            schema=SET_SCHEDULE_SCHEMA,
         )
 
 
@@ -167,5 +207,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if not hass.data[DOMAIN]:
             hass.services.async_remove(DOMAIN, SERVICE_ADD_BONUS_TIME)
             hass.services.async_remove(DOMAIN, SERVICE_CLEAR_BONUS_TIME)
+            hass.services.async_remove(DOMAIN, SERVICE_SET_SCHEDULE)
 
     return unload_ok

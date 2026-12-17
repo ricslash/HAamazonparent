@@ -38,6 +38,7 @@ This project provides two components that work together:
 ### Services
 - `amazonparent.add_bonus_time` — Grant additive bonus minutes while preserving baseline schedules/limits (passing `0` clears active bonus time)
 - `amazonparent.clear_bonus_time` — Clear active bonus time and restore baseline schedules/limits
+- `amazonparent.set_schedule` — Update baseline daily screen-time limit (`minutes`) and/or allowed hours (`start_time`/`end_time`) for selected weekdays or all 7 days without baking in active bonus time
 
 ### Scheduled Re-Authentication
 - Automatic full browser re-login every ~20 hours (configurable, randomized ±1h) to get fresh cookies
@@ -323,6 +324,8 @@ The integration communicates with Amazon Parent Dashboard API:
 - `GET /get-household` — Fetch family members
 - `GET /get-child-devices` — Fetch devices per child
 - `GET /get-adjusted-time-limits` — Fetch schedules and limits
+- `GET /get-time-limit-v2` — Fetch unadjusted baseline schedules and limits
+- `PUT /set-time-limit-v2` — Update weekly schedules and limits
 - `POST /set-offscreen-time` — Pause/resume time limits
 
 ### Auth Sidecar API Endpoints
@@ -408,6 +411,7 @@ HAamazonparent/
     ├── config_flow.py
     ├── coordinator.py                 # Data coordinator with auth retry
     ├── bonus.py                       # Bonus-time bookkeeping (no HA imports)
+    ├── schedule.py                    # Schedule-building helpers (no HA imports)
     ├── const.py
     ├── models.py
     ├── exceptions.py                  # Exception hierarchy
