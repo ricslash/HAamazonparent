@@ -13,6 +13,7 @@ from ..const import (
     API_GET_HOUSEHOLD,
     API_GET_CHILD_DEVICES,
     API_GET_TIME_LIMITS,
+    API_GET_BASE_TIME_LIMIT,
     API_SET_OFFSCREEN_TIME,
     API_SET_TIME_LIMIT,
     API_GET_WEEKLY_ACTIVITIES,
@@ -229,13 +230,16 @@ class AmazonParentAPIClient:
             _LOGGER.debug(f"Retrieved {len(devices)} devices")
             return devices
 
-    async def async_get_time_limits(self, child_directed_id: str) -> ChildSchedule:
-        """Get time limits for a child."""
+    async def async_get_time_limits(
+        self, child_directed_id: str, *, adjusted: bool = True
+    ) -> ChildSchedule:
+        """Get time limits for a child (adjusted with bonus time, or baseline)."""
         if not self.is_authenticated():
             raise AuthenticationError("Not authenticated")
 
         session = await self._get_session()
-        url = f"{API_BASE_URL}{API_GET_TIME_LIMITS}"
+        endpoint = API_GET_TIME_LIMITS if adjusted else API_GET_BASE_TIME_LIMIT
+        url = f"{API_BASE_URL}{endpoint}"
         params = {"childDirectedId": child_directed_id}
 
         async with session.get(url, headers=self._get_headers(), params=params) as resp:

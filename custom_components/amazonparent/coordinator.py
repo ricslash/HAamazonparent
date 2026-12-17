@@ -18,6 +18,7 @@ from .client.api import AmazonParentAPIClient
 from .const import DEFAULT_UPDATE_INTERVAL, DOMAIN, LOGGER_NAME
 from .exceptions import AmazonParentException, SessionExpiredError
 from .models import HouseholdMember, Device, ChildSchedule, ChildActivityData
+from .schedule import build_period_configurations
 
 _LOGGER = logging.getLogger(LOGGER_NAME)
 
@@ -67,6 +68,7 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
         # Serializes bonus writes with the poll's read + reconcile, so a poll
         # landing during set-bonus-time can't count the same grant twice.
         self._bonus_lock = asyncio.Lock()
+        self._schedule_lock = asyncio.Lock()
         self._bonus_poll_cycle = 0
         self._saved_time_limits: dict[str, dict[str, dict]] = {}  # child_id -> day_name -> limits
         self._last_weekly_log_date: str | None = None
@@ -526,6 +528,46 @@ class AmazonParentDataUpdateCoordinator(DataUpdateCoordinator):
             await self._async_refresh_auth()
             await self.api_client.async_set_time_limits(child_id, period_configs)
 
+        await self.async_refresh()
+
+    async def async_set_schedule(
+        self,
+        child_id_or_name: str,
+        *,
+        days: list[str] | None = None,
+        minutes: int | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        curfew_enabled: bool | None = None,
+        enabled: bool | None = None,
+    ) -> None:
+        """Update baseline daily time limits and/or allowed hours for a child.
+
+        Reads ``get-time-limit-v2`` (unadjusted baseline) inside a lock so
+        active bonus time is not persisted and back-to-back calls do not
+        overwrite each other, then writes the full weekly schedule via
+        ``PUT /set-time-limit-v2``.
+        """
+        child_id = self.resolve_child_id(child_id_or_name)
+        async with self._schedule_lock:
+            async def _apply() -> None:
+                schedule = await self.api_client.async_get_time_limits(
+                    child_id, adjusted=False
+                )
+                now_ms = int(dt_util.now().timestamp() * 1000)
+                period_configs = build_period_configurations(
+                    schedule,
+                    now_ms,
+                    days=days,
+                    minutes=minutes,
+                    start_time=start_time,
+                    end_time=end_time,
+                    curfew_enabled=curfew_enabled,
+                    enabled=enabled,
+                )
+                await self.api_client.async_set_time_limits(child_id, period_configs)
+
+            await self._call_with_reauth(_apply)
         await self.async_refresh()
 
     async def _call_with_reauth(self, coro_factory) -> None:

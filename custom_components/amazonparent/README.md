@@ -103,6 +103,7 @@ For each child in your Amazon household (under device `{Child}'s Account`), the 
 ### Services
 - `amazonparent.add_bonus_time` (`child`, `minutes`) - Grant additive bonus minutes while preserving baseline schedules/limits; `minutes: 0` clears active bonus time
 - `amazonparent.clear_bonus_time` (`child`) - Clear active bonus time and restore baseline schedules/limits
+- `amazonparent.set_schedule` (`child`, optional `days`, `minutes`, `start_time`, `end_time`, `curfew_enabled`, `enabled`) - Update baseline daily limit (`0`–`1440`, replaces per-category limits with an overall `ALL` cap when provided) and/or allowed hours for selected weekdays (or all 7 days when omitted), preserving untouched days, goals, and active bonus time
 
 ## Usage Examples
 
@@ -141,6 +142,8 @@ This integration communicates with Amazon Parent Dashboard API endpoints:
 - `GET /get-household` - Fetch family members
 - `GET /get-child-devices` - Fetch devices
 - `GET /get-adjusted-time-limits` - Fetch schedules
+- `GET /get-time-limit-v2` - Fetch unadjusted baseline schedules
+- `PUT /set-time-limit-v2` - Update weekly schedules and limits
 - `GET /get-bonus-time` - Fetch active bonus-time allotment
 - `PUT /set-bonus-time` - Grant additive bonus time
 - `PUT /delete-bonus-time` - Clear active bonus time
@@ -179,6 +182,7 @@ custom_components/amazonparent/
 ├── const.py                 # Constants
 ├── models.py                # Data models
 ├── coordinator.py           # Data fetching coordinator
+├── schedule.py              # Schedule-building helpers (no HA imports)
 ├── config_flow.py           # Configuration UI
 ├── strings.json             # UI text
 ├── services.yaml            # Service definitions
